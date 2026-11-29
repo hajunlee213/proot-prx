@@ -172,8 +172,10 @@ Copyright (C) 2015 STMicroelectronics, licensed under GPL v2 or later.",
 	  .detail = "\tPRoot traces only the system calls made from static programs and\n\
 \tfrom its own loader.  A dynamically linked program, or a script, is run by\n\
 \tthe host loader named by the PRX_ESC_LOADER variable instead, then PRoot\n\
-\tlets go of it.  See src/execve/prx_escape.h.  This mode is meant for the\n\
-\tprx launcher and works on aarch64 only.",
+\tlets go of it.  PRoot itself must be started with PRX_ESC_LOADER and\n\
+\tPRX_ESC_TRAMP in its environment, otherwise this option only prints a\n\
+\twarning.  See src/execve/prx_escape.h.  This mode is meant for the prx\n\
+\tlauncher and works on aarch64 only.",
 	},
 	{ .class = "Regular options",
 	  .arguments = {

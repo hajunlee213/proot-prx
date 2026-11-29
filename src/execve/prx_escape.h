@@ -38,6 +38,12 @@
  * go of the process once that execve(2) succeeded (see
  * prx_escape_detach()).  Its descendants are then not traced at all.
  *
+ * PRoot itself must be started with PRX_ESC_LOADER and PRX_ESC_TRAMP in
+ * its environment, otherwise --prx-escape is ignored with a warning: a
+ * dynamically linked program would run untraced in its libc otherwise.
+ * The escape variables of a tracee's environment take precedence over
+ * those of PRoot's, which stand in for the ones a tracee lacks.
+ *
  * The environment variables of the escaping process are passed to the
  * host loader as follows, see prx_escape_translate_execve_enter():
  *

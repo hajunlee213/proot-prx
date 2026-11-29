@@ -53,13 +53,10 @@ extern char **environ;
 
 static bool escape_enabled = false;
 
-/**
- * Turn on the --prx-escape mode.
- */
-void prx_escape_enable(void)
-{
-	escape_enabled = true;
-}
+/* The escape variables PRoot itself was started with, a copy of them
+ * (NULL-terminated), see prx_escape_enable().  */
+static char **startup_env = NULL;
+static size_t nb_startup_env = 0;
 
 /**
  * Tell whether the --prx-escape mode is on.
@@ -326,6 +323,93 @@ static bool has_loader_escape(Tracee *tracee, const char *host_path)
 }
 
 /**
+ * Return the "NAME=value" of the PRX_ESC__<NAME>=value variable
+ * @entry, or NULL if @entry is not one (its NAME must not be empty).
+ */
+static const char *restored_entry(const char *entry)
+{
+	const char *restored;
+
+	if (!has_prefix(entry, "PRX_ESC__"))
+		return NULL;
+
+	restored = entry + strlen("PRX_ESC__");
+	if (restored[0] == '=' || strchr(restored, '=') == NULL)
+		return NULL;
+
+	return restored;
+}
+
+/**
+ * Tell whether @entry is one of the escape variables PRoot keeps from
+ * its own environment: LOADER, LIBPATH, TRAMP and the restored ones.
+ */
+static bool is_startup_var(const char *entry)
+{
+	return has_prefix(entry, "PRX_ESC_LOADER=") || has_prefix(entry, "PRX_ESC_LIBPATH=")
+		|| has_prefix(entry, "PRX_ESC_TRAMP=") || restored_entry(entry) != NULL;
+}
+
+/**
+ * Return the value of the escape variable @name that PRoot was started
+ * with, or NULL if it was not set.
+ */
+static const char *startup_value(const char *name)
+{
+	return find_env_value(startup_env, nb_startup_env, name);
+}
+
+/**
+ * Turn on the --prx-escape mode.  The escape variables PRoot is started
+ * with are kept: they stand in for the ones a tracee's environment lacks,
+ * for instance once a static program runs a command with an empty
+ * environment.  Without PRX_ESC_LOADER and PRX_ESC_TRAMP, a dynamically
+ * linked program would run untraced in its libc, so the mode is not
+ * turned on: a warning is printed and PRoot works as without the option.
+ */
+void prx_escape_enable(void)
+{
+	bool has_loader = false;
+	bool has_tramp = false;
+	size_t nb_vars = 0;
+	size_t i = 0;
+	char **var;
+
+	for (var = environ; *var != NULL; var++) {
+		has_loader |= has_prefix(*var, "PRX_ESC_LOADER=");
+		has_tramp |= has_prefix(*var, "PRX_ESC_TRAMP=");
+		nb_vars += is_startup_var(*var);
+	}
+
+	if (!has_loader || !has_tramp) {
+		note(NULL, WARNING, USER, "--prx-escape needs PRX_ESC_LOADER and PRX_ESC_TRAMP "
+			"in the environment of PRoot, it is ignored");
+		return;
+	}
+
+	startup_env = calloc(nb_vars + 1, sizeof(char *));
+	if (startup_env == NULL) {
+		note(NULL, ERROR, INTERNAL, "can't allocate memory for --prx-escape");
+		return;
+	}
+
+	for (var = environ; *var != NULL; var++) {
+		if (!is_startup_var(*var))
+			continue;
+
+		startup_env[i] = strdup(*var);
+		if (startup_env[i] == NULL) {
+			note(NULL, ERROR, INTERNAL, "can't allocate memory for --prx-escape");
+			return;
+		}
+		i++;
+	}
+	nb_startup_env = i;
+
+	escape_enabled = true;
+}
+
+/**
  * Translate the execve(2) @tracee is entering, if it runs a dynamically
  * linked program or a script.  @user_path is its guest path.  The
  * execve(2) is then rewritten into a direct execve(2) of PRX_ESC_LOADER:
@@ -346,6 +430,8 @@ int prx_escape_translate_execve_enter(Tracee *tracee, const char *user_path)
 	char **env_strings = NULL;
 	char **arg_strings = NULL;
 	char **strings;
+	char **restored_src;
+	size_t nb_restored_src;
 	size_t nb_env = 0;
 	size_t nb_args = 0;
 	const char *loader;
@@ -374,12 +460,20 @@ int prx_escape_translate_execve_enter(Tracee *tracee, const char *user_path)
 	if (status < 0)
 		return status;
 
+	/* The escape variables of the tracee's environment, else those
+	 * PRoot was started with: the tracee's environment may be empty.  */
 	loader = find_env_value(env_strings, nb_env, "PRX_ESC_LOADER");
+	if (loader == NULL)
+		loader = startup_value("PRX_ESC_LOADER");
 	tramp = find_env_value(env_strings, nb_env, "PRX_ESC_TRAMP");
+	if (tramp == NULL)
+		tramp = startup_value("PRX_ESC_TRAMP");
 	if (loader == NULL || tramp == NULL)
 		return 0;
 
 	libpath = find_env_value(env_strings, nb_env, "PRX_ESC_LIBPATH");
+	if (libpath == NULL)
+		libpath = startup_value("PRX_ESC_LIBPATH");
 	if (libpath == NULL)
 		libpath = "";
 
@@ -426,21 +520,29 @@ int prx_escape_translate_execve_enter(Tracee *tracee, const char *user_path)
 
 	/* envp: the escape variables are dropped, PRX_ESC__<NAME> is
 	 * restored as <NAME> (it overrides a plain <NAME>), and the
-	 * trampoline is told it was executed by the escape.  */
-	strings = talloc_array(tracee->ctx, char *, nb_env + 1);
+	 * trampoline is told it was executed by the escape.  The restored
+	 * variables are the tracee's, or those PRoot was started with when
+	 * the tracee has none.  */
+	restored_src = env_strings;
+	nb_restored_src = nb_env;
+	for (i = 0; i < nb_env; i++) {
+		if (restored_entry(env_strings[i]) != NULL)
+			break;
+	}
+	if (i == nb_env) {
+		restored_src = startup_env;
+		nb_restored_src = nb_startup_env;
+	}
+
+	strings = talloc_array(tracee->ctx, char *, nb_env + nb_restored_src + 1);
 	if (strings == NULL)
 		return -ENOMEM;
 
 	n = 0;
-	for (i = 0; i < nb_env; i++) {
-		const char *restored;
+	for (i = 0; i < nb_restored_src; i++) {
+		const char *restored = restored_entry(restored_src[i]);
 
-		if (!has_prefix(env_strings[i], "PRX_ESC__"))
-			continue;
-
-		/* Only a "NAME=value" with a non-empty NAME is restored.  */
-		restored = env_strings[i] + strlen("PRX_ESC__");
-		if (restored[0] != '=' && strchr(restored, '=') != NULL)
+		if (restored != NULL)
 			strings[n++] = (char *) restored;
 	}
 	nb_strings = n;
