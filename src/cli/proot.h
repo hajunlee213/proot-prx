@@ -66,6 +66,7 @@ static int handle_option_ashmem_memfd(Tracee *tracee, const Cli *cli, const char
 #endif /* defined(__ANDROID__) || defined(__BIONIC__) */
 static int handle_option_sysvipc(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_kill_on_exit(Tracee *tracee, const Cli *cli, const char *value);
+static int handle_option_prx_escape(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_L(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_H(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_p(Tracee *tracee, const Cli *cli, const char *value);
@@ -161,6 +162,18 @@ Copyright (C) 2015 STMicroelectronics, licensed under GPL v2 or later.",
 	  .detail = "\tWhen the executed command leaves orphean or detached processes\n\
 \taround, proot waits until all processes possibly terminate. This option forces\n\
 \tthe immediate termination of all tracee processes when the main command exits.",
+	},
+	{ .class = "Regular options",
+	  .arguments = {
+		{ .name = "--prx-escape", .separator = '\0', .value = NULL },
+		{ .name = NULL, .separator = '\0', .value = NULL } },
+	  .handler = handle_option_prx_escape,
+	  .description = "Let dynamically linked programs run outside of PRoot.",
+	  .detail = "\tPRoot traces only the system calls made from static programs and\n\
+\tfrom its own loader.  A dynamically linked program, or a script, is run by\n\
+\tthe host loader named by the PRX_ESC_LOADER variable instead, then PRoot\n\
+\tlets go of it.  See src/execve/prx_escape.h.  This mode is meant for the\n\
+\tprx launcher and works on aarch64 only.",
 	},
 	{ .class = "Regular options",
 	  .arguments = {

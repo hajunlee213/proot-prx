@@ -25,8 +25,10 @@
 #include <stdio.h>     /* printf(3), fflush(3), */
 #include <unistd.h>    /* write(2), */
 
+#include "arch.h"
 #include "cli/cli.h"
 #include "cli/note.h"
+#include "execve/prx_escape.h"
 #include "extension/extension.h"
 #include "extension/sysvipc/sysvipc.h"
 #include "path/binding.h"
@@ -196,6 +198,17 @@ static int handle_option_kill_on_exit(Tracee *tracee, const Cli *cli UNUSED, con
 {
 	tracee->killall_on_exit = true;
 	return 0;
+}
+
+static int handle_option_prx_escape(Tracee *tracee UNUSED, const Cli *cli UNUSED, const char *value UNUSED)
+{
+#if defined(ARCH_ARM64)
+	prx_escape_enable();
+	return 0;
+#else
+	note(NULL, ERROR, USER, "--prx-escape is supported on aarch64 only");
+	return -1;
+#endif
 }
 
 static int handle_option_v(Tracee *tracee, const Cli *cli UNUSED, const char *value)
