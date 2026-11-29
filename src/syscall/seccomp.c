@@ -44,6 +44,7 @@
 #include "syscall/syscall.h"
 #include "syscall/sysnum.h"
 #include "extension/extension.h"
+#include "execve/prx_escape.h"
 #include "cli/note.h"
 
 #include "compat.h"
@@ -150,50 +151,143 @@ static int end_arch_section(struct sock_fprog *program, size_t nb_traced_syscall
 	return 0;
 }
 
+/* The number of statements of the instruction-pointer block of
+ * --prx-escape, and the number of them that test one range.  */
+#define LENGTH_IP_RANGE 10
+#define LENGTH_IP_BLOCK (2 * LENGTH_IP_RANGE + 1)
+
+/**
+ * Set the statement @index of @block to the conditional jump @code
+ * (BPF_JGT, BPF_JEQ or BPF_JGE) comparing the accumulator with @k,
+ * going to the statement @if_true or @if_false (absolute indexes).
+ */
+static void set_ip_jump(struct sock_filter *block, size_t index, uint16_t code, uint32_t k,
+			size_t if_true, size_t if_false)
+{
+	assert(if_true - (index + 1) <= UINT8_MAX && if_false - (index + 1) <= UINT8_MAX);
+
+	block[index] = (struct sock_filter) BPF_JUMP(BPF_JMP + code + BPF_K, k, 0, 0);
+	block[index].jt = (unsigned char) (if_true - (index + 1));
+	block[index].jf = (unsigned char) (if_false - (index + 1));
+}
+
+/**
+ * Set the @LENGTH_IP_RANGE statements of @block, from @start, that
+ * jump to @in if the instruction pointer is in [@lo, @hi), to @out
+ * otherwise.  @lo_offset and @hi_offset are the offsets of the low and
+ * high 32-bit words of the instruction pointer in seccomp_data.
+ */
+static void set_ip_range(struct sock_filter *block, size_t start, uint64_t lo, uint64_t hi,
+			size_t in, size_t out, size_t lo_offset, size_t hi_offset)
+{
+	uint32_t lo_high = (uint32_t) (lo >> 32), lo_low = (uint32_t) lo;
+	uint32_t hi_high = (uint32_t) (hi >> 32), hi_low = (uint32_t) hi;
+
+	/* Above lo: the high word is greater, or equal and the low word too.  */
+	block[start + 0] = (struct sock_filter) BPF_STMT(BPF_LD + BPF_W + BPF_ABS, hi_offset);
+	set_ip_jump(block, start + 1, BPF_JGT, lo_high, start + 5, start + 2);
+	set_ip_jump(block, start + 2, BPF_JEQ, lo_high, start + 3, out);
+	block[start + 3] = (struct sock_filter) BPF_STMT(BPF_LD + BPF_W + BPF_ABS, lo_offset);
+	set_ip_jump(block, start + 4, BPF_JGE, lo_low, start + 5, out);
+
+	/* Below hi: the high word is lower, or equal and the low word is.  */
+	block[start + 5] = (struct sock_filter) BPF_STMT(BPF_LD + BPF_W + BPF_ABS, hi_offset);
+	set_ip_jump(block, start + 6, BPF_JGT, hi_high, out, start + 7);
+	set_ip_jump(block, start + 7, BPF_JEQ, hi_high, start + 8, in);
+	block[start + 8] = (struct sock_filter) BPF_STMT(BPF_LD + BPF_W + BPF_ABS, lo_offset);
+	set_ip_jump(block, start + 9, BPF_JGE, hi_low, out, in);
+}
+
+/**
+ * Fill @block with the statements that tell whether a system call
+ * is traced under --prx-escape, from its instruction pointer, see
+ * prx_escape.h: the statements that follow the block trace the call
+ * when the instruction pointer is in one of the two ranges, the
+ * statement that returns SECCOMP_RET_ALLOW otherwise.  This function
+ * returns the number of statements of the block, LENGTH_IP_BLOCK.
+ */
+static size_t prx_escape_ip_block(struct sock_filter *block)
+{
+	const size_t ip_offset = offsetof(struct seccomp_data, instruction_pointer);
+	const size_t trace = LENGTH_IP_BLOCK;
+	const size_t allow = LENGTH_IP_BLOCK - 1;
+	size_t lo_offset;
+	size_t hi_offset;
+
+	/* The instruction pointer is a 64-bit word, see seccomp_data.  */
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+	lo_offset = ip_offset + 4;
+	hi_offset = ip_offset;
+#else
+	lo_offset = ip_offset;
+	hi_offset = ip_offset + 4;
+#endif
+
+	/* Ranges are tested in turn: a call out of the first one is
+	 * tested against the second one, and out of both is allowed.  */
+	set_ip_range(block, 0, PRX_ESCAPE_LOW_BEGIN, PRX_ESCAPE_LOW_END,
+			trace, LENGTH_IP_RANGE, lo_offset, hi_offset);
+	set_ip_range(block, LENGTH_IP_RANGE, LOADER_ADDRESS,
+			LOADER_ADDRESS + PRX_ESCAPE_LOADER_SPAN,
+			trace, allow, lo_offset, hi_offset);
+
+	block[allow] = (struct sock_filter) BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW);
+
+	return LENGTH_IP_BLOCK;
+}
+
 /**
  * Append to @program->filter the statements that check the current
- * @architecture.  Note that @nb_traced_syscalls is used to make a
- * sanity check.  This function returns -errno if an error occurred,
- * otherwise 0.
+ * @architecture, then the @nb_ip_block statements of @ip_block (see
+ * prx_escape_ip_block()), which are empty unless --prx-escape is on.
+ * Note that @nb_traced_syscalls is used to make a sanity check.  This
+ * function returns -errno if an error occurred, otherwise 0.
  */
-static int start_arch_section(struct sock_fprog *program, uint32_t arch, size_t nb_traced_syscalls)
+static int start_arch_section(struct sock_fprog *program, uint32_t arch, size_t nb_traced_syscalls,
+			struct sock_filter *ip_block, size_t nb_ip_block)
 {
 	const size_t arch_offset    = offsetof(struct seccomp_data, arch);
 	const size_t syscall_offset = offsetof(struct seccomp_data, nr);
 	const size_t section_length = LENGTH_END_SECTION +
 					nb_traced_syscalls * LENGTH_TRACE_SYSCALL;
+	struct sock_filter arch_check[3];
+	struct sock_filter load_syscall;
 	int status;
 
 	/* Sanity checks.  */
 	if (   arch_offset    > UINT32_MAX
 	    || syscall_offset > UINT32_MAX
-	    || section_length > UINT32_MAX - 1)
+	    || section_length + nb_ip_block > UINT32_MAX - 1)
 		return -ERANGE;
 
-	#define LENGTH_START_SECTION 4
-	struct sock_filter statements[LENGTH_START_SECTION] = {
-		/* Load the current architecture into the
-		 * accumulator.  */
-		BPF_STMT(BPF_LD + BPF_W + BPF_ABS, arch_offset),
+	arch_check[0] = (struct sock_filter) BPF_STMT(BPF_LD + BPF_W + BPF_ABS, arch_offset);
 
-		/* Compare the accumulator with the expected
-		 * architecture: skip the following statement if
-		 * equal.  */
-		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, arch, 1, 0),
+	/* Compare the accumulator with the expected architecture: skip
+	 * the following statement if equal.  */
+	arch_check[1] = (struct sock_filter) BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, arch, 1, 0);
 
-		/* This is not the expected architecture, so jump
-		 * unconditionally to the end of this section.  */
-		BPF_STMT(BPF_JMP + BPF_JA + BPF_K, section_length + 1),
-
-		/* This is the expected architecture, so load the
-		 * current syscall into the accumulator.  */
-		BPF_STMT(BPF_LD + BPF_W + BPF_ABS, syscall_offset)
-	};
+	/* This is not the expected architecture, so jump
+	 * unconditionally to the end of this section.  */
+	arch_check[2] = (struct sock_filter) BPF_STMT(BPF_JMP + BPF_JA + BPF_K,
+					section_length + nb_ip_block + 1);
 
 	DEBUG_FILTER("FILTER: if arch == %ld, up to %zdth statement\n",
 		arch, nb_traced_syscalls);
 
-	status = add_statements(program, LENGTH_START_SECTION, statements);
+	status = add_statements(program, 3, arch_check);
+	if (status < 0)
+		return status;
+
+	if (nb_ip_block > 0) {
+		status = add_statements(program, nb_ip_block, ip_block);
+		if (status < 0)
+			return status;
+	}
+
+	/* This is the expected architecture, so load the current
+	 * syscall into the accumulator.  */
+	load_syscall = (struct sock_filter) BPF_STMT(BPF_LD + BPF_W + BPF_ABS, syscall_offset);
+	status = add_statements(program, 1, &load_syscall);
 	if (status < 0)
 		return status;
 
@@ -256,6 +350,8 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
 	size_t nb_archs = sizeof(seccomp_archs) / sizeof(SeccompArch);
 
 	struct sock_fprog program = { .len = 0, .filter = NULL };
+	struct sock_filter ip_block[LENGTH_IP_BLOCK];
+	size_t nb_ip_block;
 	size_t nb_traced_syscalls;
 	size_t i, j, k;
 	int status;
@@ -279,8 +375,15 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
 			}
 		}
 
+		/* Under --prx-escape, the 64-bit architecture only traces the
+		 * system calls made from the traced ranges.  */
+		nb_ip_block = 0;
+		if (prx_escape_is_enabled() && seccomp_archs[i].abis[0] == ABI_DEFAULT)
+			nb_ip_block = prx_escape_ip_block(ip_block);
+
 		/* Filter: if handled architecture */
-		status = start_arch_section(&program, seccomp_archs[i].value, nb_traced_syscalls);
+		status = start_arch_section(&program, seccomp_archs[i].value, nb_traced_syscalls,
+					    ip_block, nb_ip_block);
 		if (status < 0)
 			goto end;
 
