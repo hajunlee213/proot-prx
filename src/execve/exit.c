@@ -423,6 +423,15 @@ void translate_execve_exit(Tracee *tracee)
 	tracee->is_aarch32 = is_aarch32_regs(tracee, CURRENT);
 #endif
 
+	/* The execve(2) rewritten for --prx-escape failed, since the
+	 * tracee would have been detached otherwise (see
+	 * prx_escape_detach()).  The original registers are restored, so
+	 * the tracee gets the error as for any failed execve(2).  */
+	if (tracee->prx_escape_exec) {
+		tracee->prx_escape_exec = false;
+		return;
+	}
+
 	if (tracee->skip_proot_loader) {
 		tracee->restore_original_regs = false;
 		tracee->seen_execve = true;

@@ -36,6 +36,7 @@
 #include "execve/shebang.h"
 #include "execve/aoxp.h"
 #include "execve/ldso.h"
+#include "execve/prx_escape.h"
 #include "execve/elf.h"
 #include "path/path.h"
 #include "path/temp.h"
@@ -339,7 +340,11 @@ static void compute_load_addresses(Tracee *tracee)
 			add_load_base(tracee->load_info, EXEC_PIC_ADDRESS_32);
 		else
 #endif
-		add_load_base(tracee->load_info, EXEC_PIC_ADDRESS);
+		/* Under --prx-escape, a static PIE is loaded in the low
+		 * instruction-pointer range, which is traced.  */
+		add_load_base(tracee->load_info,
+			(prx_escape_is_enabled() && tracee->load_info->interp == NULL)
+			? PRX_ESCAPE_STATIC_PIE_ADDRESS : EXEC_PIC_ADDRESS);
 	}
 
 	/* Nothing more to do?  */
@@ -616,6 +621,15 @@ int translate_execve_enter(Tracee *tracee)
 	status = get_sysarg_path(tracee, user_path, SYSARG_1);
 	if (status < 0)
 		return status;
+
+	/* Under --prx-escape, a dynamically linked program or a script
+	 * is run by the host loader instead, see
+	 * prx_escape_translate_execve_enter().  */
+	if (prx_escape_is_enabled()) {
+		status = prx_escape_translate_execve_enter(tracee, user_path);
+		if (status != 0)
+			return status < 0 ? status : 0;
+	}
 
 	/* Remember the user path before it is overwritten by
 	 * expand_shebang().  This "raw" path is useful to fix the
