@@ -296,6 +296,47 @@ int resize_array_of_xpointers(ArrayOfXPointers *array, size_t index, ssize_t del
 }
 
 /**
+ * Make *@array_ a new array of string pointers: copies of the
+ * @nb_strings first strings of @strings[], followed by a NULL pointer.
+ * Nothing is written in tracee's memory until push_array_of_xpointers()
+ * is called.  This function returns -errno when an error occured,
+ * otherwise 0.
+ */
+int new_array_of_xpointers_as_strings(Tracee *tracee, ArrayOfXPointers **array_,
+			size_t nb_strings, char *const strings[])
+{
+	ArrayOfXPointers *array;
+	size_t i;
+
+	assert(array_ != NULL);
+
+	*array_ = talloc_zero(tracee->ctx, ArrayOfXPointers);
+	if (*array_ == NULL)
+		return -ENOMEM;
+	array = *array_;
+
+	/* The NULL pointer is the last entry, with remote and local
+	 * pointers both NULL.  */
+	array->_xpointers = talloc_zero_array(array, XPointer, nb_strings + 1);
+	if (array->_xpointers == NULL)
+		return -ENOMEM;
+	array->length = nb_strings + 1;
+
+	for (i = 0; i < nb_strings; i++) {
+		array->_xpointers[i].local = talloc_strdup(array, strings[i]);
+		if (array->_xpointers[i].local == NULL)
+			return -ENOMEM;
+	}
+
+	array->read_xpointee   = (read_xpointee_t) read_xpointee_as_string;
+	array->sizeof_xpointee = sizeof_xpointee_as_string;
+	array->write_xpointee  = (write_xpointee_t) write_xpointee_as_string;
+	array->compare_xpointee = compare_xpointee_generic;
+
+	return 0;
+}
+
+/**
  * Copy into *@array_ the pointer array pointed to by @reg from
  * @tracee's memory space.  Only the first @nb_entries are copied,
  * unless it is 0 then all the entries up to the NULL pointer are

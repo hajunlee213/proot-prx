@@ -67,6 +67,8 @@ static inline int sizeof_xpointee(ArrayOfXPointers *array, size_t index)
 
 extern int find_xpointee(ArrayOfXPointers *array, const void *reference);
 extern int resize_array_of_xpointers(ArrayOfXPointers *array, size_t index, ssize_t nb_delta_entries);
+extern int new_array_of_xpointers_as_strings(Tracee *tracee, ArrayOfXPointers **array,
+			size_t nb_strings, char *const strings[]);
 extern int fetch_array_of_xpointers(Tracee *tracee, ArrayOfXPointers **array, Reg reg, size_t nb_entries);
 extern int push_array_of_xpointers(ArrayOfXPointers *array, Reg reg);
 
