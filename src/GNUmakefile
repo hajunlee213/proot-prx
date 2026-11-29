@@ -33,6 +33,7 @@ OBJECTS += \
 	execve/ldso.o		\
 	execve/auxv.o		\
 	execve/aoxp.o		\
+	execve/prx_escape.o	\
 	path/binding.o		\
 	path/glue.o		\
 	path/canon.o		\
