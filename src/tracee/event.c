@@ -48,6 +48,7 @@
 #include "ptrace/wait.h"
 #include "extension/extension.h"
 #include "execve/elf.h"
+#include "execve/prx_escape.h"
 
 #include "attribute.h"
 #include "compat.h"
@@ -135,6 +136,17 @@ int launch_process(Tracee *tracee, char *const argv[])
 		 * does the same thing. */
 		kill(getpid(), SIGSTOP);
 
+		/* Under --prx-escape, the execve(2) below must be made
+		 * from the launch stub, mapped before the filter stops
+		 * the calls made from outside the traced ranges.  */
+		if (prx_escape_is_enabled()) {
+			status = prx_escape_prepare_launch();
+			if (status < 0) {
+				note(tracee, ERROR, SYSTEM, "--prx-escape: can't map the launch stub");
+				return status;
+			}
+		}
+
 		/* Improve performance by using seccomp mode 2, unless
 		 * this support is explicitly disabled.  */
 		if (getenv("PROOT_NO_SECCOMP") == NULL)
@@ -144,6 +156,9 @@ int launch_process(Tracee *tracee, char *const argv[])
 		 * guest rootfs.  Note: Valgrind can't handle execve(2) on
 		 * "foreign" binaries (ENOEXEC) but can handle execvp(3) on such
 		 * binaries.  */
+		if (prx_escape_is_enabled())
+			return prx_escape_launch_execvp(tracee->exe, argv[0] != NULL ? argv : default_argv);
+
 		execvp(tracee->exe, argv[0] != NULL ? argv : default_argv);
 		return -errno;
 
@@ -798,8 +813,21 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 			(void) new_child(tracee, 0);
 			break;
 
-		case SIGTRAP | PTRACE_EVENT_VFORK_DONE << 8:
 		case SIGTRAP | PTRACE_EVENT_EXEC  << 8:
+			signal = 0;
+
+			/* The execve(2) rewritten for --prx-escape succeeded:
+			 * the process runs natively from now on.  */
+			if (tracee->prx_escape_exec) {
+				prx_escape_detach(tracee);
+				break;
+			}
+			if (tracee->last_restart_how) {
+				tracee->restart_how = tracee->last_restart_how;
+			}
+			break;
+
+		case SIGTRAP | PTRACE_EVENT_VFORK_DONE << 8:
 		case SIGTRAP | PTRACE_EVENT_EXIT  << 8:
 			signal = 0;
 			if (tracee->last_restart_how) {
@@ -937,6 +965,10 @@ bool seccomp_ptrace_event_is_supported()
 bool restart_tracee(Tracee *tracee, int signal)
 {
 	int status;
+
+	/* A tracee let go by --prx-escape is no longer traced.  */
+	if (tracee->escaped)
+		return false;
 
 	/* Put in the "stopped"/"waiting for ptracee" state?.  */
 	if (tracee->as_ptracer.wait_pid != 0 || signal == -1)
