@@ -1130,8 +1130,12 @@ void kill_all_tracees()
 
 	all_tracees_killed = 1;
 
-	LIST_FOREACH(tracee, &tracees, link)
-		kill(tracee->pid, SIGKILL);
+	/* A tracee let go by --prx-escape is not PRoot's to kill, its
+	 * pid may even be reused by now.  */
+	LIST_FOREACH(tracee, &tracees, link) {
+		if (!tracee->escaped)
+			kill(tracee->pid, SIGKILL);
+	}
 }
 
 /**

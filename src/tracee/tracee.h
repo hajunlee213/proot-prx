@@ -105,6 +105,16 @@ typedef struct tracee {
 	 * of all tracees. */
 	bool killall_on_exit;
 
+	/* Whether PRoot let go of this tracee under --prx-escape, see
+	 * prx_escape_detach(): it is then no longer traced, and not
+	 * killed by kill_all_tracees().  */
+	bool escaped;
+
+	/* Whether the execve(2) PRoot rewrote for --prx-escape is the one
+	 * being made, from its sysenter stage to its exit or PTRACE_EVENT_EXEC
+	 * stop, see prx_escape_translate_execve_enter().  */
+	bool prx_escape_exec;
+
 	/* Parent of this tracee, NULL if none.  */
 	struct tracee *parent;
 
