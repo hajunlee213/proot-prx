@@ -35,6 +35,7 @@ GO=$BIN/lowbody-go
 BELOW=$BIN/lowbody-below
 TOP=$BIN/lowbody-top
 FOURG=$BIN/lowbody-4g
+ENVEXEC=$BIN/envexec
 EXIT7=$BIN/exit7
 FORKER=$BIN/forker
 mkdir -p "$BIN" "$WORK/dir"
@@ -60,6 +61,7 @@ build lowbody-below $CFLAGS_NOLIBC -Wl,--image-base=0xf000 -Wl,-z,max-page-size=
 build lowbody-top $CFLAGS_NOLIBC -Wl,--image-base=0xffff0000 "$DIR/lowbody.c"
 build lowbody-4g $CFLAGS_NOLIBC -Wl,--image-base=0x100000000 "$DIR/lowbody.c"
 build exit7 -static -nostdlib -fno-pie -Wl,--image-base=0x400000 "$DIR/exit7.c"
+build envexec $CFLAGS_NOLIBC -Wl,--image-base=0x400000 "$DIR/envexec.c"
 build forker $CFLAGS_NOLIBC -Wl,--image-base=0x400000 "$DIR/forker.c"
 build fake-loader -O2 "$DIR/fake-loader.c"
 build dyn-target -O2 "$DIR/dyn-target.c"
@@ -174,13 +176,61 @@ else
 	bad "escape: script handed to the loader" "rc=$rc out=$out"
 fi
 
-# Without the escape variables a dynamic target is not escaped.
-run env -i PROOT_LOADER="$LOADER" TMPDIR="$WORK" PROOT_TMP_DIR="$WORK" PATH="$PATH" HOME="$WORK" \
-	timeout 60 "$PROOT" --prx-escape -b "$WORK/dir:/xyz" "$LOWBODY" 0 /x -- "$DYN" exit 6
-if [ "$rc" = 6 ] && hasnt "fake-loader" && has "dyn-target TracerPid:"; then
-	ok "escape: no PRX_ESC_LOADER, no escape"
+# PRoot started without PRX_ESC_LOADER and PRX_ESC_TRAMP: --prx-escape
+# warns and works as without it, with the full filter, so that even the
+# code of the low-address static body below 0x10000 is traced.
+noenv() {
+	env -i PROOT_LOADER="$LOADER" TMPDIR="$WORK" PROOT_TMP_DIR="$WORK" PATH="$PATH" HOME="$WORK" "$@"
+}
+run noenv timeout 60 "$PROOT" --prx-escape -b "$WORK/dir:/xyz" "$LOWBODY" 0 /x -- "$DYN" exit 6
+if [ "$rc" = 6 ] && hasnt "fake-loader" && has "dyn-target TracerPid:" && has "PRX_ESC_LOADER and PRX_ESC_TRAMP"; then
+	ok "escape: no vars in PRoot's environment, warned, stock filter"
 else
-	bad "escape: no PRX_ESC_LOADER, no escape" "rc=$rc out=$out"
+	bad "escape: no vars in PRoot's environment, warned, stock filter" "rc=$rc out=$out"
+fi
+
+run noenv timeout 60 "$PROOT" --prx-escape -b "$WORK/dir:/xyz" "$BELOW" 1 /xyz/file -- "$EXIT7"
+if [ "$rc" = 7 ] && has "first_rc=3 errs=0" && has "PRX_ESC_LOADER and PRX_ESC_TRAMP"; then
+	ok "escape: no vars, below 0x10000 still traced (stock filter)"
+else
+	bad "escape: no vars, below 0x10000 still traced (stock filter)" "rc=$rc out=$out"
+fi
+
+# Only PRX_ESC_LOADER: TRAMP is missing too, so the same fallback.
+run env -i PROOT_LOADER="$LOADER" TMPDIR="$WORK" PROOT_TMP_DIR="$WORK" PATH="$PATH" HOME="$WORK" \
+	PRX_ESC_LOADER="$FAKE" timeout 60 "$PROOT" --prx-escape -b "$WORK/dir:/xyz" "$BELOW" 1 /xyz/file -- "$EXIT7"
+if [ "$rc" = 7 ] && has "first_rc=3 errs=0" && has "PRX_ESC_LOADER and PRX_ESC_TRAMP"; then
+	ok "escape: PRX_ESC_LOADER alone, warned, stock filter"
+else
+	bad "escape: PRX_ESC_LOADER alone, warned, stock filter" "rc=$rc out=$out"
+fi
+
+# A tracee whose environment is empty (what env -i leaves a static
+# program) still escapes: the escape variables of PRoot stand in.
+run penv timeout 60 "$PROOT" --prx-escape -b "$WORK/dir:/xyz" "$ENVEXEC" - "$DYN" exit 5
+if [ "$rc" = 5 ] \
+	&& has "fake-loader argc=9" \
+	&& has "fake-loader argv[2]=/lib/test" \
+	&& has "fake-loader argv[5]=$DYN" \
+	&& has "fake-loader env: PRX_TEST_RESTORED=yes" \
+	&& has "fake-loader env: PRX_ESC_EXEC=1" \
+	&& hasnt "fake-loader env: PRX_ESC_LOADER" \
+	&& has "fake-loader TracerPid:	0" && has "dyn-target TracerPid:	0"; then
+	ok "escape: empty tracee environment, PRoot's escape variables used"
+else
+	bad "escape: empty tracee environment, PRoot's escape variables used" "rc=$rc out=$out"
+fi
+
+# The tracee's own escape variables take precedence over PRoot's.
+run penv timeout 60 "$PROOT" --prx-escape -b "$WORK/dir:/xyz" "$ENVEXEC" PRX_ESC_LIBPATH=/lib/tracee "$DYN" exit 5
+if [ "$rc" = 5 ] \
+	&& has "fake-loader argv[2]=/lib/tracee" \
+	&& hasnt "fake-loader argv[2]=/lib/test" \
+	&& has "fake-loader env: PRX_TEST_RESTORED=yes" \
+	&& has "dyn-target TracerPid:	0"; then
+	ok "escape: tracee's PRX_ESC_LIBPATH wins over PRoot's, the rest falls back"
+else
+	bad "escape: tracee's PRX_ESC_LIBPATH wins over PRoot's, the rest falls back" "rc=$rc out=$out"
 fi
 
 # (d) A missing program keeps the regular error, the process stays traced.
