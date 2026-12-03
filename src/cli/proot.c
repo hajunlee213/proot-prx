@@ -200,6 +200,16 @@ static int handle_option_kill_on_exit(Tracee *tracee, const Cli *cli UNUSED, con
 	return 0;
 }
 
+static int handle_option_prx_escape_version(Tracee *tracee UNUSED, const Cli *cli UNUSED, const char *value UNUSED)
+{
+	/* Not aarch64-only: the number is the same on every build.  */
+	printf("%d\n", PRX_ESCAPE_CONTRACT);
+	fflush(stdout);
+
+	exit_failure = false;
+	return -1;
+}
+
 static int handle_option_prx_escape(Tracee *tracee UNUSED, const Cli *cli UNUSED, const char *value UNUSED)
 {
 #if defined(ARCH_ARM64)

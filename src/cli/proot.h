@@ -67,6 +67,7 @@ static int handle_option_ashmem_memfd(Tracee *tracee, const Cli *cli, const char
 static int handle_option_sysvipc(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_kill_on_exit(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_prx_escape(Tracee *tracee, const Cli *cli, const char *value);
+static int handle_option_prx_escape_version(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_L(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_H(Tracee *tracee, const Cli *cli, const char *value);
 static int handle_option_p(Tracee *tracee, const Cli *cli, const char *value);
@@ -162,6 +163,15 @@ Copyright (C) 2015 STMicroelectronics, licensed under GPL v2 or later.",
 	  .detail = "\tWhen the executed command leaves orphean or detached processes\n\
 \taround, proot waits until all processes possibly terminate. This option forces\n\
 \tthe immediate termination of all tracee processes when the main command exits.",
+	},
+	{ .class = "Regular options",
+	  .arguments = {
+		/* Before --prx-escape: that name is a prefix of this one.  */
+		{ .name = "--prx-escape-version", .separator = '\0', .value = NULL },
+		{ .name = NULL, .separator = '\0', .value = NULL } },
+	  .handler = handle_option_prx_escape_version,
+	  .description = "Print the version of the escape contract with prx and exit.",
+	  .detail = "",
 	},
 	{ .class = "Regular options",
 	  .arguments = {

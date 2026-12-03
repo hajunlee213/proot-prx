@@ -63,6 +63,16 @@
 #include "tracee/tracee.h"
 #include "arch.h"
 
+/*
+ * Version of the escape contract between prx's shim and PRoot, printed
+ * by --prx-escape-version.  The contract covers: the --prx-escape
+ * option; the PRX_ESC_LOADER, PRX_ESC_LIBPATH and PRX_ESC_TRAMP
+ * variables and the PRX_ESC__<NAME> carriers; the trampoline, which
+ * is run with --prx-esc and PRX_ESC_EXEC=1 in its environment.
+ * Bump on any change to these, on either side.
+ */
+#define PRX_ESCAPE_CONTRACT 1
+
 /* Instruction-pointer range of the code PRoot traces, see above.  */
 #define PRX_ESCAPE_LOW_BEGIN 0x10000ULL
 #define PRX_ESCAPE_LOW_END   0x100000000ULL

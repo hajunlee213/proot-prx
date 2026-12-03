@@ -105,6 +105,16 @@ fi
 out=$("$PROOT" --help 2>&1)
 if has "--prx-escape"; then ok "help: --prx-escape listed"; else bad "help: --prx-escape listed" "$out"; fi
 
+# The contract version: the number in prx_escape.h, alone on stdout, exit 0.
+contract=$(sed -n 's/^#define PRX_ESCAPE_CONTRACT \([0-9][0-9]*\)$/\1/p' "$ROOT/src/execve/prx_escape.h")
+out=$("$PROOT" --prx-escape-version 2>&1)
+rc=$?
+if [ "$rc" = 0 ] && [ -n "$contract" ] && [ "$out" = "$contract" ]; then
+	ok "version: --prx-escape-version prints the contract, exit 0"
+else
+	bad "version: --prx-escape-version prints the contract, exit 0" "rc=$rc out=$out contract=$contract"
+fi
+
 # (a) Without --prx-escape the behaviour is the stock one.
 run penv timeout 60 "$PROOT" -b "$WORK/dir:/xyz" "$LOWBODY" 1 /xyz/file -- "$EXIT7"
 if [ "$rc" = 7 ] && has "first_rc=3 errs=0"; then ok "stock: static body traced and translated"; else bad "stock: static body traced and translated" "rc=$rc out=$out"; fi
