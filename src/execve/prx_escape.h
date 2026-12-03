@@ -96,6 +96,7 @@ extern bool prx_escape_is_enabled(void);
 extern int prx_escape_prepare_launch(void);
 extern int prx_escape_launch_execvp(const char *file, char *const argv[]);
 
+extern word_t prx_escape_clone_flags(word_t flags, word_t stack);
 extern int prx_escape_translate_execve_enter(Tracee *tracee, const char *user_path);
 extern void prx_escape_detach(Tracee *tracee);
 

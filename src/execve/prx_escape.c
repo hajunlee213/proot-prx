@@ -18,6 +18,7 @@
  * 02110-1301 USA.
  */
 
+#include <sched.h>      /* CLONE_VM, CLONE_VFORK, */
 #include <sys/mman.h>   /* mmap(2), mprotect(2), */
 #include <sys/ptrace.h> /* ptrace(2), PTRACE_DETACH, */
 #include <sys/syscall.h> /* __NR_execve, */
@@ -64,6 +65,29 @@ static size_t nb_startup_env = 0;
 bool prx_escape_is_enabled(void)
 {
 	return escape_enabled;
+}
+
+/**
+ * Under --prx-escape, a vfork(2)-like clone(2) without a stack of its
+ * own (Go's syscall.forkExec does this) makes a child that runs on its
+ * parent's stack and shares its memory.  The escape of a dynamic exec
+ * writes the rewritten argv[] and envp[] just below the stack pointer
+ * (see prx_escape_translate_execve_enter()): there, that is inside the
+ * parent's memory, and far more than the free room below a small
+ * goroutine stack.  So the child gets a copy of the memory instead,
+ * that is @flags without CLONE_VM.  CLONE_VFORK is kept, the parent
+ * still waits for the child's execve(2).  Returns @flags unchanged
+ * otherwise.
+ */
+word_t prx_escape_clone_flags(word_t flags, word_t stack)
+{
+	if (!escape_enabled)
+		return flags;
+
+	if ((flags & CLONE_VM) != 0 && (flags & CLONE_VFORK) != 0 && stack == 0)
+		flags &= ~(word_t) CLONE_VM;
+
+	return flags;
 }
 
 /*

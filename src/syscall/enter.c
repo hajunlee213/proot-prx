@@ -72,6 +72,7 @@
 #include "syscall/heap.h"
 #include "extension/extension.h"
 #include "execve/execve.h"
+#include "execve/prx_escape.h"
 #include "tracee/tracee.h"
 #include "tracee/reg.h"
 #include "tracee/mem.h"
@@ -2697,6 +2698,7 @@ int translate_syscall_enter(Tracee *tracee)
 	case PR_chdir: {
 		struct stat statl;
 		char *tmp;
+		char host_path[PATH_MAX];
 
 		/* The ending "." ensures an error will be reported if
 		 * path does not exist or if it is not a directory.  */
@@ -2741,6 +2743,8 @@ int translate_syscall_enter(Tracee *tracee)
 		if ((statl.st_mode & S_IXUSR) == 0)
 			return -EACCES;
 
+		strcpy(host_path, path);
+
 		/* Sadly this method doesn't detranslate statefully,
 		 * this means that there's an ambiguity when several
 		 * bindings are from the same host path:
@@ -2772,6 +2776,20 @@ int translate_syscall_enter(Tracee *tracee)
 
 		tracee->fs->cwd = tmp;
 		talloc_set_name_const(tracee->fs->cwd, "$cwd");
+
+		/* Under --prx-escape, the kernel's working directory must
+		 * follow the guest's: the escaped processes run natively
+		 * and inherit it, so the call is run by the kernel, with
+		 * the host path for chdir(2).  */
+		if (prx_escape_is_enabled()) {
+			if (syscall_number == PR_chdir) {
+				status = set_sysarg_path(tracee, host_path, SYSARG_1);
+				if (status < 0)
+					break;
+			}
+			status = 0;
+			break;
+		}
 
 		poke_reg(tracee, SYSARG_RESULT, 0);
 		set_sysnum(tracee, PR_void);
@@ -3366,13 +3384,18 @@ int translate_syscall_enter(Tracee *tracee)
 	 * network namespace it believes it was given.  */
 	case PR_clone: {
 		word_t flags = peek_reg(tracee, CURRENT, SYSARG_1);
+		word_t new_flags = flags;
 		if ((flags & CLONE_NS_MASK) != 0) {
 			if ((flags & CLONE_NEWNS) != 0)
 				tracee->clone_stripped_newns = true;
 			if ((flags & CLONE_NEWNET) != 0)
 				tracee->clone_stripped_newnet = true;
-			poke_reg(tracee, SYSARG_1, flags & ~(word_t) CLONE_NS_MASK);
+			new_flags &= ~(word_t) CLONE_NS_MASK;
 		}
+		/* Under --prx-escape, see prx_escape_clone_flags().  */
+		new_flags = prx_escape_clone_flags(new_flags, peek_reg(tracee, CURRENT, SYSARG_2));
+		if (new_flags != flags)
+			poke_reg(tracee, SYSARG_1, new_flags);
 		force_fork_sysexit(tracee);
 		status = 0;
 		break;
@@ -3383,15 +3406,26 @@ int translate_syscall_enter(Tracee *tracee)
 		word_t flags;
 
 		if (args_addr != 0) {
+			word_t stack;
+			word_t new_flags;
+
 			errno = 0;
 			flags = peek_word(tracee, args_addr);
-			if (errno == 0 && (flags & CLONE_NS_MASK) != 0) {
-				if ((flags & CLONE_NEWNS) != 0)
-					tracee->clone_stripped_newns = true;
-				if ((flags & CLONE_NEWNET) != 0)
-					tracee->clone_stripped_newnet = true;
-				poke_word(tracee, args_addr,
-					  flags & ~(word_t) CLONE_NS_MASK);
+			/* offsetof(struct clone_args, stack), a 64-bit field */
+			stack = peek_word(tracee, args_addr + 40);
+			if (errno == 0) {
+				new_flags = flags;
+				if ((flags & CLONE_NS_MASK) != 0) {
+					if ((flags & CLONE_NEWNS) != 0)
+						tracee->clone_stripped_newns = true;
+					if ((flags & CLONE_NEWNET) != 0)
+						tracee->clone_stripped_newnet = true;
+					new_flags &= ~(word_t) CLONE_NS_MASK;
+				}
+				/* Under --prx-escape, see prx_escape_clone_flags().  */
+				new_flags = prx_escape_clone_flags(new_flags, stack);
+				if (new_flags != flags)
+					poke_word(tracee, args_addr, new_flags);
 			}
 		}
 		force_fork_sysexit(tracee);

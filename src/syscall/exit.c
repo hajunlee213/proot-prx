@@ -50,6 +50,7 @@
 #include "ptrace/ptrace.h"
 #include "ptrace/wait.h"
 #include "extension/extension.h"
+#include "execve/prx_escape.h"
 #include "arch.h"
 
 /**
@@ -353,9 +354,17 @@ void translate_syscall_exit(Tracee *tracee)
 
 	case PR_fchdir:
 	case PR_chdir:
-	/* These syscalls are voided in enter.c; make sure the
-	 * tracee always sees a 0 return value even on kernels where
-	 * the SYSCALL_AVOIDER trick leaks -ENOSYS through.  */
+		/* Under --prx-escape the kernel ran the call, see
+		 * translate_syscall_enter(): its result stands.  */
+		if (prx_escape_is_enabled())
+			goto end;
+		/* Otherwise these syscalls are voided in enter.c; make
+		 * sure the tracee always sees a 0 return value even on
+		 * kernels where the SYSCALL_AVOIDER trick leaks -ENOSYS
+		 * through.  */
+		status = 0;
+		break;
+
 	case PR_unshare:
 	case PR_setns:
 	case PR_mount:
