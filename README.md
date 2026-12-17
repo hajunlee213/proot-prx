@@ -2,7 +2,7 @@ proot-prx
 =========
 
 > **This is a component, not a standalone runtime.** proot-prx is the static-program
-> fallback of [prx-hybrid](https://github.com/hajunlee213/prx-hybrid). It is not meant to
+> fallback of [prx-hybrid](https://github.com/hjlee213/prx-hybrid). It is not meant to
 > replace [termux/proot](https://github.com/termux/proot) or to be used on its own. If you
 > want a general-purpose PRoot for Termux, use `pkg install proot` instead.
 
@@ -34,7 +34,7 @@ The usual way is from the prx-hybrid repository, which clones, builds and checks
 Manual build on Termux:
 
     pkg install git clang make libtalloc
-    git clone https://github.com/hajunlee213/proot-prx
+    git clone https://github.com/hjlee213/proot-prx
     cd proot-prx
     make -C src -j4 PROOT_WITH_LIBANDROID_SHMEM=true \
         PROOT_UNBUNDLE_LOADER=$HOME/.local/libexec/proot-prx
@@ -56,7 +56,7 @@ any later version, like PRoot. See [COPYING](COPYING).
 prx-hybrid (Apache-2.0) does not contain or link any code from this repository. It runs
 `proot-prx` only as a separate program.
 
-Changes from termux/proot (by Hajun Lee, 2026-11-29 to 2026-12-03; see `git log c0b2d09..`):
+Changes from termux/proot (by hjlee213, 2026-11-29 to 2026-12-03; see `git log c0b2d09..`):
 
 - Added `src/execve/prx_escape.c`, `src/execve/prx_escape.h` and the `tests-prx/` suite.
 - Modified `src/cli/proot.c`, `src/cli/proot.h` (`--prx-escape`, `--prx-escape-version`),
